@@ -73,10 +73,18 @@ function pill(text, tone, small = false) {
   return el("span", { class: `pill tone-${tone}${small ? " sm" : ""}`, textContent: text });
 }
 
+/**
+ * Config writes say who made them (this phone's uid) and when, so the TV can log it and the
+ * other parents get an alert. The database rules only accept our own uid as changedBy.
+ */
+function stamped(values) {
+  return uid ? { ...values, changedBy: uid, changedAt: Date.now() } : values;
+}
+
 async function write(values) {
   if (!code) return;
   try {
-    await cloud.update(device("config"), values);
+    await cloud.update(device("config"), stamped(values));
   } catch (e) {
     toast(`Couldn't save: ${e.message}`);
   }
@@ -560,7 +568,10 @@ function renderPhones() {
         await cloud.remove(device(`tokens/${phoneUid}`)).catch(() => {});
         await cloud.remove(device(`parents/${phoneUid}`)).catch((e) => toast(`Couldn't remove: ${e.message}`));
       } }));
-  }));
+  }));  // The TV stops showing its code once a phone is paired, so it's given here instead.
+  $("addPhoneHint").textContent = code
+    ? `To add another phone, open TV Guard on it and enter this TV code: ${code.match(/.{1,4}/g).join("-")}. Then approve it here.`
+    : "";
 }
 
 /** The name the TV shows when this phone locks it ("Locked by …"), and in the phones list. */
@@ -679,8 +690,8 @@ async function answerRequest(minutes) {
   try {
     const current = (await cloud.get(device("config"))) || {};
     const updates = L.answerUpdates(current, open.reason, minutes, today(), Date.now());
-    if (Object.keys(updates).length) await cloud.update(device("config"), updates);
-    await cloud.set(device("requestAnswer"), { requestAt: open.at, minutes, at: Date.now() });
+    if (Object.keys(updates).length) await cloud.update(device("config"), stamped(updates));
+    await cloud.set(device("requestAnswer"), { requestAt: open.at, minutes, at: Date.now(), ...(uid ? { by: uid } : {}) });
     toast(minutes > 0 ? `Gave ${minutes} more minutes` : "Told the TV no");
   } catch (e) {
     toast("Couldn't save the answer");

@@ -57,6 +57,8 @@ class CloudSync(private val context: Context, private val onConfigChanged: () ->
     @Volatile private var lastAckAt = System.currentTimeMillis()
 
     private var parents: Set<String> = emptySet()
+    /** Approved phones' names by uid, for the log ("Settings changed by Mom's phone"). */
+    private var parentNames: Map<String, String> = emptyMap()
     private var parentsLoaded = false
     private var pending: Map<String, Map<*, *>> = emptyMap()
 
@@ -108,21 +110,33 @@ class CloudSync(private val context: Context, private val onConfigChanged: () ->
             ref = deviceRef
             flushEvents(deviceRef)
             deviceRef.child("secret").setValue(Base64.encodeToString(store.unlockSecret, Base64.NO_WRAP))
+            // Phones' names first, so a config change can be logged with the phone's name.
+            listen(deviceRef.child("parents")) { snapshot ->
+                val names = snapshot.children.mapNotNull { child ->
+                    child.key?.let { it to (child.child("name").getValue(String::class.java) ?: "a phone") }
+                }.toMap()
+                if (parentsLoaded) {
+                    (names.keys - parents).forEach { AppLog.i(TAG, "Phone added: ${names[it]}") }
+                    (parents - names.keys).forEach { AppLog.i(TAG, "Phone removed: ${parentNames[it] ?: "a phone"}") }
+                }
+                parentNames = names
+                parents = names.keys
+                parentsLoaded = true
+                store.paired = parents.isNotEmpty()
+                approveFirstPhone()
+            }
             listen(deviceRef.child("config")) { snapshot ->
                 val map = snapshot.value as? Map<*, *>
                 if (map == null) {
                     // First run: publish the local defaults so the phone has something to show.
-                    deviceRef.child("config").setValue(store.config.toMap())
+                    deviceRef.child("config").setValue(store.config.copy(changedBy = uid).toMap())
                 } else {
-                    store.config = GuardConfig.fromMap(map)
+                    val old = store.config
+                    val new = GuardConfig.fromMap(map)
+                    store.config = new
+                    logChanges(old, new, uid)
                     onConfigChanged()
                 }
-            }
-            listen(deviceRef.child("parents")) { snapshot ->
-                parents = snapshot.children.mapNotNull { it.key }.toSet()
-                parentsLoaded = true
-                store.paired = parents.isNotEmpty()
-                approveFirstPhone()
             }
             listen(deviceRef.child("pending")) { snapshot ->
                 pending = snapshot.children.associate { (it.key ?: "") to (it.value as? Map<*, *> ?: emptyMap<String, Any>()) }
@@ -134,11 +148,34 @@ class CloudSync(private val context: Context, private val onConfigChanged: () ->
                 val requestAt = (snapshot.child("requestAt").value as? Number)?.toLong() ?: return@listen
                 if (requestAt != store.lastRequestAt) return@listen
                 val minutes = (snapshot.child("minutes").value as? Number)?.toInt() ?: 0
-                store.requestAnswer = if (minutes > 0) "approved:$minutes" else "denied"
+                val answer = if (minutes > 0) "approved:$minutes" else "denied"
+                if (answer != store.requestAnswer) {
+                    val by = snapshot.child("by").getValue(String::class.java)
+                    val who = by?.let { parentNames[it] ?: "a paired phone" } ?: "a phone with an older TV Guard version"
+                    AppLog.i(TAG, "Ask for more time answered by $who: ${if (minutes > 0) "+$minutes min" else "no"}")
+                }
+                store.requestAnswer = answer
                 onConfigChanged()
             }
             onConfigChanged()
         }
+    }
+
+    /**
+     * Writes what a phone changed to the log, with the phone's name, so a parent can see later
+     * who gave extra time or changed TV hours. Changes made while the TV was off show up when
+     * it reconnects. This TV's own writes (parent mode, a used emergency code) log themselves.
+     */
+    private fun logChanges(old: GuardConfig, new: GuardConfig, tvUid: String) {
+        val changes = SettingsChanges.describe(old, new, java.time.ZoneId.systemDefault(), System.currentTimeMillis())
+        if (changes.isEmpty()) return
+        val by = SettingsChanges.changedBy(old, new)
+        if (by == tvUid) return
+        val who = when {
+            by == null -> "a phone with an older TV Guard version"
+            else -> parentNames[by] ?: "a paired phone"
+        }
+        AppLog.i(TAG, "Settings changed by $who: ${changes.joinToString("; ")}")
     }
 
     /**
@@ -309,6 +346,7 @@ class CloudSync(private val context: Context, private val onConfigChanged: () ->
     fun sendRequest(at: Long, reason: String): Boolean {
         val deviceRef = ref ?: return false
         deviceRef.child("request").setValue(mapOf("at" to at, "reason" to reason))
+        AppLog.i(TAG, "Asked the phones for more time ($reason)")
         return true
     }
 
@@ -337,7 +375,7 @@ class CloudSync(private val context: Context, private val onConfigChanged: () ->
 
     /** Parent mode started on the TV lock screen, so the phones see it and can end it. */
     fun startParentMode(from: Long, until: Long) {
-        ref?.child("config")?.updateChildren(mapOf("parentFrom" to from, "parentUntil" to until))
+        ref?.child("config")?.updateChildren(stamped(mapOf("parentFrom" to from, "parentUntil" to until)))
     }
 
     /** Connection details for the phone's Diagnostics screen. Sent with every check. */
@@ -378,7 +416,13 @@ class CloudSync(private val context: Context, private val onConfigChanged: () ->
 
     /** Clears a used emergency code on the phone side too. */
     fun clearEmergencyCode() {
-        ref?.child("config")?.updateChildren(mapOf("emergencyCode" to "", "emergencySetAt" to 0))
+        ref?.child("config")?.updateChildren(stamped(mapOf("emergencyCode" to "", "emergencySetAt" to 0)))
+    }
+
+    /** Marks a config write as this TV's own, so it isn't reported as a phone's change. */
+    private fun stamped(values: Map<String, Any>): Map<String, Any> {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return values
+        return values + mapOf("changedBy" to uid, "changedAt" to System.currentTimeMillis())
     }
 
     /**

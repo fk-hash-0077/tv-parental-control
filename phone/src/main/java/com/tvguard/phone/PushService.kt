@@ -17,6 +17,7 @@ import com.google.firebase.messaging.RemoteMessage
 /**
  * Instant notifications sent by the cloud functions (see functions/index.js). Every message
  * carries type, title and body; "request" and "pending" messages also get answer buttons.
+ * "settings" tells the other parents what a phone changed; "paired" that a phone was added.
  */
 class PushService : FirebaseMessagingService() {
 
@@ -91,10 +92,8 @@ class PushService : FirebaseMessagingService() {
             NotificationManagerCompat.from(context).notify(id, builder.build())
         }
 
-        /** Buttons that change the TV only work once the phone is unlocked. */
+        /** Buttons open TV Guard, which asks for the fingerprint before doing anything. */
         private fun action(label: String, intent: PendingIntent) =
-            NotificationCompat.Action.Builder(0, label, intent)
-                .setAuthenticationRequired(true)
-                .build()
+            NotificationCompat.Action.Builder(0, label, intent).build()
     }
 }

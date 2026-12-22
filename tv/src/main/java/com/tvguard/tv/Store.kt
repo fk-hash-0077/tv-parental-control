@@ -62,6 +62,9 @@ data class GuardConfig(
      */
     val parentFrom: Long = 0,
     val parentUntil: Long = 0,
+    /** The uid of the phone (or this TV) that made the last config write, and when. */
+    val changedBy: String = "",
+    val changedAt: Long = 0,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "unblockedDate" to unblockedDate,
@@ -91,6 +94,8 @@ data class GuardConfig(
         "lockNowAt" to lockNowAt,
         "parentFrom" to parentFrom,
         "parentUntil" to parentUntil,
+        "changedBy" to changedBy,
+        "changedAt" to changedAt,
     )
 
     companion object {
@@ -140,6 +145,8 @@ data class GuardConfig(
                 lockNowAt = long("lockNowAt", 0),
                 parentFrom = long("parentFrom", 0),
                 parentUntil = long("parentUntil", 0),
+                changedBy = str("changedBy", "").take(128),
+                changedAt = long("changedAt", 0),
             )
         }
     }

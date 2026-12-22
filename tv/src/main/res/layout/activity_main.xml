@@ -241,6 +241,7 @@
 
         <Button
             android:id="@+id/showCode"
+            android:visibility="gone"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/tv_button_soft"

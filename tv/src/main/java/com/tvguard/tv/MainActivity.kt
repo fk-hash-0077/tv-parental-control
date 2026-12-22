@@ -17,11 +17,11 @@ import java.util.Date
 
 /**
  * Status screen: TV time today, allowed hours, blocked apps and whether the phone is connected.
- * The pairing code shows until a phone is paired, then only on request.
+ * The pairing code shows only until a phone is paired. After that a parent finds it in the phone
+ * app (Family), so nobody can read it off the TV to pair a phone of their own.
  * Parents control the rules from the phone.
  */
 class MainActivity : AppCompatActivity() {
-    private var showCode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,10 +29,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.refresh).setOnClickListener {
             GuardService.start(this)
             it.postDelayed({ render() }, 1_500)
-        }
-        findViewById<Button>(R.id.showCode).setOnClickListener {
-            showCode = !showCode
-            render()
         }
     }
 
@@ -116,12 +112,9 @@ class MainActivity : AppCompatActivity() {
 
         // Pairing code
         val paired = store.paired
-        findViewById<View>(R.id.pairCard).visibility = if (!paired || showCode) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.code).text = Store.formatId(store.deviceId)
-        findViewById<Button>(R.id.showCode).apply {
-            visibility = if (paired) View.VISIBLE else View.GONE
-            text = if (showCode) "Hide pairing code" else "Show pairing code"
-        }
+        findViewById<View>(R.id.pairCard).visibility = if (paired) View.GONE else View.VISIBLE
+        findViewById<TextView>(R.id.code).text = if (paired) "" else Store.formatId(store.deviceId)
+        findViewById<View>(R.id.showCode).visibility = View.GONE
 
         // Setup problems
         val problems = mutableListOf<String>()

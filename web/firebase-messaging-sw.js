@@ -21,7 +21,9 @@ self.addEventListener("push", (event) => {
     body,
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",
-    tag: data.type === "pending" ? `pending-${data.uid || ""}` : data.type || undefined,
+    // Each settings change keeps its own alert, so one can't hide an earlier one.
+    tag: data.type === "pending" ? `pending-${data.uid || ""}`
+      : data.type === "settings" ? `settings-${Date.now()}` : data.type || undefined,
     data,
   }));
 });

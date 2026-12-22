@@ -11,6 +11,7 @@ const logger = require("firebase-functions/logger");
 const admin = require("firebase-admin");
 const { localParts, weeklyReport } = require("./report");
 const { eventMessages } = require("./messages");
+const { describeChanges, changedBy, sentence } = require("./changes");
 
 admin.initializeApp();
 
@@ -27,11 +28,15 @@ const db = (() => {
 })();
 const OFFLINE_AFTER_MS = 20 * 60 * 1000;
 
-/** Sends a data message to every approved phone of a TV, and forgets tokens that no longer work. */
-async function notify(deviceId, data) {
+/**
+ * Sends a data message to every approved phone of a TV, except the one with uid [skipUid]
+ * (the phone that made the change itself), and forgets tokens that no longer work.
+ */
+async function notify(deviceId, data, skipUid = null) {
   const tokensRef = admin.database().ref(`devices/${deviceId}/tokens`);
   const snapshot = await tokensRef.get();
-  const entries = Object.entries(snapshot.val() || {}).filter(([, token]) => typeof token === "string");
+  const entries = Object.entries(snapshot.val() || {})
+    .filter(([uid, token]) => typeof token === "string" && uid !== skipUid);
   if (entries.length === 0) return;
   const payload = { device: deviceId, ...data };
   for (const key of Object.keys(payload)) payload[key] = String(payload[key]);
@@ -105,6 +110,50 @@ exports.phoneWantsToPair = onValueCreated(
       uid: event.params.uid,
       name: info.name || "Phone",
     });
+  },
+);
+
+/**
+ * A phone or the web app changed the TV's settings: tells the other parents who changed what,
+ * so extra time or TV hours can't be changed quietly. Changes the TV makes itself (parent mode
+ * from the lock screen, clearing a used emergency code) have their own alerts.
+ */
+exports.settingsChanged = onValueWritten(
+  { ref: "/devices/{id}/config", ...db },
+  async (event) => {
+    const before = event.data.before.val();
+    const after = event.data.after.val();
+    if (!before || !after) return; // First config from the TV, or the TV was removed.
+    const device = admin.database().ref(`devices/${event.params.id}`);
+    const timeZone = (await device.child("status/timeZone").get()).val();
+    const changes = describeChanges(before, after, timeZone, Date.now());
+    if (changes.length === 0) return;
+    const uid = changedBy(before, after);
+    const tvUid = (await device.child("tvUid").get()).val();
+    if (uid && uid === tvUid) return;
+    let who = "A phone with an older TV Guard version";
+    if (uid) {
+      const name = (await device.child(`parents/${uid}/name`).get()).val();
+      who = typeof name === "string" && name ? name : "A paired phone";
+    }
+    await notify(event.params.id, {
+      type: "settings",
+      title: "TV settings changed",
+      body: sentence(who, changes),
+    }, uid);
+  },
+);
+
+/** A phone was added as a parent: every other parent hears about it. */
+exports.phonePaired = onValueCreated(
+  { ref: "/devices/{id}/parents/{uid}", ...db },
+  async (event) => {
+    const info = event.data.val() || {};
+    await notify(event.params.id, {
+      type: "paired",
+      title: "A new phone can now control the TV",
+      body: `${info.name || "A phone"} was added. If it isn't yours, remove it under Family in TV Guard.`,
+    }, event.params.uid);
   },
 );
 
