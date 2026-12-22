@@ -27,10 +27,16 @@
           }
         },
         "config": {
-          ".write": "auth != null && (root.child('devices').child($id).child('tvUid').val() === auth.uid || root.child('devices').child($id).child('parents').child(auth.uid).exists())"
+          ".write": "auth != null && (root.child('devices').child($id).child('tvUid').val() === auth.uid || root.child('devices').child($id).child('parents').child(auth.uid).exists())",
+          "changedBy": {
+            ".validate": "newData.val() === auth.uid"
+          }
         },
         "requestAnswer": {
-          ".write": "auth != null && root.child('devices').child($id).child('parents').child(auth.uid).exists()"
+          ".write": "auth != null && root.child('devices').child($id).child('parents').child(auth.uid).exists()",
+          "by": {
+            ".validate": "newData.val() === auth.uid"
+          }
         },
         "photo": {
           ".write": "auth != null && (root.child('devices').child($id).child('parents').child(auth.uid).exists() || (root.child('devices').child($id).child('tvUid').val() === auth.uid && !newData.exists()))",

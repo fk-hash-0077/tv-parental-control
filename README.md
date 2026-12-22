@@ -120,8 +120,10 @@ on the same Wi-Fi as the TV. Nothing is plugged in.
 ## 4. Set up the phone
 
 Install `phone-debug.apk` on your Android phone, open it, and type the code from the TV.
-The first phone is approved by the TV itself. A second phone waits until an approved phone
-taps **Approve** (in the app or on the notification).
+The first phone is approved by the TV itself. After that the TV hides its code; an approved
+phone shows it under **Family**. A second phone waits until an approved phone taps **Approve**
+(in the app, or on the notification and then the fingerprint). Every other parent gets an alert
+when a phone is added, and whenever a phone changes the TV's settings (who changed what).
 
 ### A parent with an iPhone
 
@@ -204,6 +206,8 @@ the only way to remove it is a factory reset.
 ## Known limits
 
 - Anyone who sees the pairing code still needs an approved phone to say yes before they can control the TV.
+- The phone app opens only with a fingerprint (the phone's PIN only if it has no fingerprint set up).
+  Someone who knows the phone's PIN could still add their own fingerprint in the phone's settings.
 - TV time is checked every 30 seconds, so a session can run up to about a minute past the limit.
 - The 5-minute warning is a short message on screen; some apps may draw over it.
 - The Play Store can't be locked like other apps, because Android keeps it running to check installs.

@@ -664,6 +664,12 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/addPhoneHint"
+                        style="@style/Hint"
+                        android:layout_marginTop="12dp"
+                        android:textIsSelectable="true" />
                 </LinearLayout>
 
                 <LinearLayout style="@style/Card">

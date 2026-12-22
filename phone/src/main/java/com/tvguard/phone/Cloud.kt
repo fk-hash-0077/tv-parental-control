@@ -26,6 +26,16 @@ object Cloud {
 
     fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid
 
+    /**
+     * [values] for a config write, plus who made it (this phone's uid) and when. The TV logs
+     * every settings change with the phone's name, and the other parents get an alert.
+     * The database rules only accept this phone's own uid as changedBy.
+     */
+    fun stamped(values: Map<String, Any>): Map<String, Any> {
+        val uid = uid() ?: return values
+        return values + mapOf("changedBy" to uid, "changedAt" to System.currentTimeMillis())
+    }
+
     /** Registers this phone for instant notifications. Needs the phone to be approved. */
     fun registerToken(context: Context, token: String? = null) {
         if (!isConfigured(context)) return
@@ -46,7 +56,8 @@ object Cloud {
      */
     fun answerRequest(code: String, requestAt: Long, reason: String, minutes: Int, done: (Boolean) -> Unit = {}) {
         val ref = device(code)
-        val answer = mapOf("requestAt" to requestAt, "minutes" to minutes, "at" to System.currentTimeMillis())
+        val answer = mapOf("requestAt" to requestAt, "minutes" to minutes, "at" to System.currentTimeMillis()) +
+            (uid()?.let { mapOf("by" to it) } ?: emptyMap())
         if (minutes <= 0) {
             ref.child("requestAnswer").setValue(answer).addOnCompleteListener { done(it.isSuccessful) }
             return
@@ -65,7 +76,7 @@ object Cloud {
                 val from = maxOf(current, System.currentTimeMillis())
                 mapOf("overrideUntil" to from + minutes * 60_000L)
             }
-            ref.child("config").updateChildren(updates)
+            ref.child("config").updateChildren(stamped(updates))
             ref.child("requestAnswer").setValue(answer).addOnCompleteListener { done(it.isSuccessful) }
         }.addOnFailureListener { done(false) }
     }

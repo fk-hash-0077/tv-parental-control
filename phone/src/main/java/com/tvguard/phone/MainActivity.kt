@@ -23,6 +23,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
@@ -157,9 +158,11 @@ class MainActivity : AppCompatActivity() {
     private var phoneOnline = true
     private var pingSentAt = 0L
 
-    // ---- Phone lock: the app opens only after the phone's own fingerprint or screen lock ----
+    // ---- Phone lock: the app opens only with a fingerprint (the phone's PIN only if it has none) ----
     private var unlocked = false
     private var authenticating = false
+    /** A notification button (+30 min, Approve...) waiting for the fingerprint before it runs. */
+    private var pendingAction: Intent? = null
 
     private val pickPhoto =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -182,6 +185,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        pendingAction = intent?.takeIf { ActionReceiver.isAction(it) }
         notice = findViewById(R.id.notice)
         lockOverlay = findViewById(R.id.lockOverlay)
         pairSection = findViewById(R.id.pairSection)
@@ -342,6 +346,24 @@ class MainActivity : AppCompatActivity() {
         outState.putInt("tab", currentTab)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (ActionReceiver.isAction(intent)) {
+            pendingAction = intent
+            if (unlocked) runPendingAction()
+        }
+    }
+
+    /** Runs the notification button that opened the app, now that the parent is checked. */
+    private fun runPendingAction() {
+        val action = pendingAction ?: return
+        pendingAction = null
+        // So a screen rotation doesn't run the same button again.
+        intent = Intent(this, MainActivity::class.java)
+        ActionReceiver.perform(this, action) { text -> if (text.isNotEmpty()) toast(text) }
+    }
+
     override fun onStart() {
         super.onStart()
         if (!unlocked) authenticate()
@@ -364,35 +386,48 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /**
+     * Fingerprint (or another strong biometric) only, so knowing the phone's PIN isn't enough
+     * to change the TV's rules. A phone with no fingerprint set up falls back to its screen lock.
+     */
     private fun authenticate() {
         if (authenticating) return
-        val allowed = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
-        if (BiometricManager.from(this).canAuthenticate(allowed) != BiometricManager.BIOMETRIC_SUCCESS) {
+        val biometrics = BiometricManager.from(this)
+        val strong = biometrics.canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+        val fallback = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        val credential = !strong && biometrics.canAuthenticate(fallback) == BiometricManager.BIOMETRIC_SUCCESS
+        if (!strong && !credential) {
             // No fingerprint or screen lock on this phone, so there is nothing to check against.
-            unlocked = true
-            lockOverlay.visibility = View.GONE
-            showNotice("Set a screen lock on this phone so only you can open TV Guard.")
+            onUnlocked()
+            showNotice("Add a fingerprint on this phone so only you can open TV Guard.")
             return
         }
+        if (!strong) showNotice("Add a fingerprint on this phone: TV Guard then opens only with it, not the PIN.")
         authenticating = true
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     authenticating = false
-                    unlocked = true
-                    lockOverlay.visibility = View.GONE
+                    onUnlocked()
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     authenticating = false
                 }
             })
-        prompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Open TV Guard")
-                .setAllowedAuthenticators(allowed)
-                .build()
-        )
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle("Open TV Guard")
+        if (strong) {
+            info.setSubtitle("Use your fingerprint").setAllowedAuthenticators(BIOMETRIC_STRONG).setNegativeButtonText("Cancel")
+        } else {
+            info.setAllowedAuthenticators(fallback)
+        }
+        prompt.authenticate(info.build())
+    }
+
+    private fun onUnlocked() {
+        unlocked = true
+        lockOverlay.visibility = View.GONE
+        runPendingAction()
     }
 
     // ---- Pairing and approval ----
@@ -538,7 +573,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun write(values: Map<String, Any>) {
-        deviceRef?.child("config")?.updateChildren(values)
+        deviceRef?.child("config")?.updateChildren(Cloud.stamped(values))
             ?.addOnFailureListener { toast("Couldn't save: ${it.message}") }
     }
 
@@ -1049,6 +1084,10 @@ class MainActivity : AppCompatActivity() {
     private fun renderPhones(snapshot: DataSnapshot) {
         phonesList.removeAllViews()
         val code = Cloud.code(this) ?: return
+        // The TV stops showing its code once a phone is paired, so it's given here instead.
+        findViewById<TextView>(R.id.addPhoneHint).text =
+            "To add another phone, install TV Guard on it and enter this TV code: " +
+                code.chunked(4).joinToString("-") + ". Then approve it here."
         val me = Cloud.uid()
         for (phone in snapshot.children) {
             val uid = phone.key ?: continue
